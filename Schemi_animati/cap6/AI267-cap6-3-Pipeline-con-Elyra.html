@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Creare pipeline con Elyra</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+:root{
+  color-scheme: dark;
+  --bg:#14171B; --stage:#181B20; --card:#1F2329; --code:#101317; --line:#3A3D42;
+  --fg:#ECEFF3; --fg2:#C9CDD3; --grey:#A9AEB5;
+  --red:#EE0000; --green:#5BC25B; --amber:#F2A33A; --blue:#4DA3FF; --redt:#FF5C5C;
+  --sans:"Red Hat Text","Red Hat Display","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,"Source Code Pro","SFMono-Regular",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--fg);font-family:var(--sans);line-height:1.4}
+.wrap{max-width:1180px;margin:0 auto;
+  padding-block:14px 18px;
+  padding-left:max(16px,env(safe-area-inset-left,0px));
+  padding-right:max(16px,env(safe-area-inset-right,0px));}
+.kicker{display:flex;align-items:center;gap:10px;color:var(--grey);font-size:14px;letter-spacing:.02em}
+.kicker .dot{width:10px;height:10px;border-radius:50%;background:var(--red);flex:none}
+h1{margin:4px 0 10px;font-size:clamp(20px,3.2vw,30px);font-weight:700;line-height:1.2;min-height:1.2em}
+h1 .n{color:var(--red);margin-right:.35em}
+.stage{background:var(--stage);border:1px solid var(--line);border-radius:16px;padding:6px;overflow:hidden}
+svg{display:block;width:100%;height:auto}
+svg text{font-family:var(--sans)}
+svg .mono{font-family:var(--mono)}
+.cap{margin:12px auto 6px;text-align:center;font-size:clamp(16px,2.3vw,22px);font-weight:600;min-height:1.5em;
+  transition:opacity .35s ease}
+.cap.fade{opacity:0}
+.ctrl{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 14px;margin-top:6px}
+.btn{font:inherit;font-size:15px;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:10px;
+  padding:8px 14px;cursor:pointer;min-height:40px}
+.btn:hover{border-color:var(--grey)}
+.btn:focus-visible,.sdot:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.btn.primary{background:var(--red);border-color:var(--red);color:#fff;font-weight:700}
+.steps{display:flex;gap:6px;align-items:center}
+.steps i{display:block;width:22px;height:6px;border-radius:3px;background:var(--line);transition:background .3s}
+.steps i.done{background:var(--grey)}
+.steps i.cur{background:var(--red)}
+.scenes{display:flex;gap:6px;justify-content:center;margin-top:12px;flex-wrap:wrap}
+.sdot{font:inherit;font-size:14px;width:34px;height:34px;border-radius:50%;border:1px solid var(--line);
+  background:var(--card);color:var(--grey);cursor:pointer}
+.sdot[aria-current="step"]{background:var(--red);border-color:var(--red);color:#fff;font-weight:700}
+footer{margin-top:14px;text-align:center;color:var(--grey);font-size:12.5px}
+kbd{font-family:var(--mono);font-size:12px;border:1px solid var(--line);border-radius:4px;padding:0 4px}
+
+/* ---- motore dei passi ---- */
+.scene{display:none}
+.scene.cur{display:inline}
+.st{transition:opacity .55s ease, transform .8s cubic-bezier(.4,0,.2,1), filter .4s}
+.st.dim{opacity:.25}
+.st.off{opacity:0;pointer-events:none}
+.ar:not(.dsh) .ln{stroke-dasharray:1;stroke-dashoffset:0;transition:stroke-dashoffset .8s ease}
+.ar.off:not(.dsh) .ln{stroke-dashoffset:1}
+.ar .hd{transition:opacity .3s ease .55s}
+.ar.off .hd{opacity:0;transition-delay:0s}
+.ar.dsh.on .ln{animation:march 1s linear infinite}
+.pk{transition:opacity .3s ease, transform 1.1s cubic-bezier(.45,0,.25,1)}
+.hl{filter:drop-shadow(0 0 9px rgba(242,163,58,.7))}
+.hl > .frame{stroke:var(--amber);stroke-width:3.5;animation:pulse 1.1s ease-in-out 3}
+.hl image[data-i="ricarica"]{transform-box:fill-box;transform-origin:center;animation:spin 1.1s linear 2}
+.track{fill:#3A3D42;stroke:var(--line);transition:fill .5s ease}
+.track.is-on{fill:var(--green)}
+.knob{fill:#fff}
+.notr .st,.notr .st *{transition:none!important}
+@keyframes pulse{50%{stroke-opacity:.35}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes march{to{stroke-dashoffset:-28}}
+@media (prefers-reduced-motion: reduce){
+  .st,.st *,.cap{transition:none!important;animation:none!important}
+}
+@media (max-width:520px){
+  .btn{padding:7px 10px;font-size:14px}
+  .steps i{width:14px}
+  .hint{display:none}
+}
+.rot{display:none;margin:8px 0 0;text-align:center;color:var(--amber);font-size:13px}
+@media (max-width:520px) and (orientation:portrait){.rot{display:block}.stage{padding:2px}}
+/*vita-schemi*/
+@keyframes vbob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2.5px)}}
+@keyframes vflow{to{stroke-dashoffset:var(--vper)}}
+.scene.cur .st.on image.ic{animation:vbob 4.4s ease-in-out infinite}
+.scene.cur .st.on image.ic:nth-of-type(2n){animation-duration:5.2s;animation-delay:-1.7s}
+.scene.cur .st.on image.ic:nth-of-type(3n){animation-duration:3.9s;animation-delay:-.8s}
+.hl > .frame{animation:pulse 1.8s ease-in-out infinite}
+.flow{opacity:0;transition:opacity .5s ease 1s;pointer-events:none}
+.ar.on .flow{opacity:.9;animation:vflow 1.6s linear infinite}
+@media (prefers-reduced-motion: reduce){.scene.cur .st.on image.ic,.hl > .frame,.ar.on .flow{animation:none!important}.flow{display:none}}
+/*miniature-schemi*/
+#auto,footer{display:none!important}
+.wrap{max-width:none;padding-block:8px 8px;padding-left:max(10px,env(safe-area-inset-left,0px));padding-right:max(10px,env(safe-area-inset-right,0px))}
+h1{margin:2px 0 6px}
+.stage{padding:4px}
+.stage svg{width:min(100%,max(560px,calc((100vh - 255px) * 1.852)));margin:0 auto}
+.cap{margin:6px auto 2px;min-height:1.3em}
+.ctrl{margin-top:2px;gap:6px 14px}
+.scenes{margin-top:6px}
+.sdot{width:30px;height:30px}
+.ctrl{align-items:center}
+.thumb{font:inherit;background:none;border:0;padding:0;cursor:pointer;opacity:.7;transition:opacity .2s;width:clamp(110px,9vw,150px);flex:none}
+.thumb:hover,.thumb:focus-visible{opacity:1}
+.thumb:focus-visible{outline:3px solid var(--blue);outline-offset:3px;border-radius:10px}
+.thumb[hidden]{display:block!important;visibility:hidden}
+.thumb .tv{display:block;background:var(--stage);border:1px solid var(--line);border-radius:8px;padding:2px;overflow:hidden}
+.thumb svg{display:block;width:100%;height:auto;pointer-events:none}
+.thumb svg *{animation:none!important;transition:none!important}
+.ctrl .tp{order:-2}.ctrl .tn{order:2}
+@media (max-width:700px){.ctrl .tp{order:5}.ctrl .tn{order:6}.thumb{width:40vw}}
+/*evidenzia-comandi*/
+.cm-bin{fill:#C792EA!important;font-weight:700}
+.cm-sub{fill:#7EE787!important;font-weight:700}
+.cm-opt{fill:#4DC4FF!important}
+.cm-arg{fill:#FFD479!important}
+.cm-dim{fill:#7D838C!important}
+</style>
+
+</head><body>
+<main class="wrap">
+  <div class="kicker"><span class="dot"></span>AI267 · 6.3 · Creating Pipelines with Elyra</div>
+  <h1 id="title"><span class="n" id="snum">1</span><span id="stitle"></span></h1>
+  <div class="stage">
+    <svg id="svg" viewBox="0 0 1000 540" role="img" aria-labelledby="title cap">
+<g class="scene" data-scene="1"><g class="st " data-f="1" data-t="1" data-delay="0.0"><rect class="frame" x="60" y="140" width="260" height="160" rx="14" fill="var(--card)" stroke="var(--blue)" stroke-width="3"/><image class="ic" data-i="jup" x="164.3" y="170" width="51.3" height="60"/><text x="190" y="260" font-size="15" fill="var(--fg)" text-anchor="middle" font-weight="800">scarica i dati</text><text x="190" y="285" font-size="11" fill="var(--grey)" text-anchor="middle" font-weight="600" class="mono" xml:space="preserve">ingestion.ipynb</text></g><g class="st " data-f="1" data-t="1" data-delay="0.3"><path class="ln" d="M325,220 L352,220" pathLength="1" fill="none" stroke="var(--green)" stroke-width="3.5" stroke-linecap="round"/><polygon class="hd" points="365,220 352,212 352,228" fill="var(--green)"/></g><g class="st " data-f="1" data-t="1" data-delay="0.4"><rect class="frame" x="370" y="140" width="260" height="160" rx="14" fill="var(--card)" stroke="var(--blue)" stroke-width="3"/><image class="ic" data-i="jup" x="474.4" y="170" width="51.3" height="60"/><text x="500" y="260" font-size="15" fill="var(--fg)" text-anchor="middle" font-weight="800">li pulisce</text><text x="500" y="285" font-size="11" fill="var(--grey)" text-anchor="middle" font-weight="600" class="mono" xml:space="preserve">preprocessing.ipynb</text></g><g class="st " data-f="1" data-t="1" data-delay="0.7"><path class="ln" d="M635,220 L662,220" pathLength="1" fill="none" stroke="var(--green)" stroke-width="3.5" stroke-linecap="round"/><polygon class="hd" points="675,220 662,212 662,228" fill="var(--green)"/></g><g class="st " data-f="1" data-t="1" data-delay="0.8"><rect class="frame" x="680" y="140" width="260" height="160" rx="14" fill="var(--card)" stroke="var(--blue)" stroke-width="3"/><image class="ic" data-i="jup" x="784.4" y="170" width="51.3" height="60"/><text x="810" y="260" font-size="15" fill="var(--fg)" text-anchor="middle" font-weight="800">addestra</text><text x="810" y="285" font-size="11" fill="var(--grey)" text-anchor="middle" font-weight="600" class="mono" xml:space="preserve">training.ipynb</text></g><g class="st " data-f="1" data-t="1" data-delay="1.4"><rect class="frame" x="120" y="358" width="760" height="44" rx="22" fill="var(--card)" stroke="var(--line)" stroke-width="2"/><text x="500" y="385" font-size="14" fill="var(--fg2)" text-anchor="middle" font-weight="700">trascini i file sul canvas e disegni le connessioni</text></g><g class="st " data-f="2" data-t="2"><image class="ic" data-i="jup" x="95.8" y="150" width="68.4" height="80"/><text x="130" y="255" font-size="14" fill="var(--fg)" text-anchor="middle" font-weight="700">Elyra</text><path class="ln" d="M200,190 L317,190" pathLength="1" fill="none" stroke="var(--blue)" stroke-width="3.5" stroke-linecap="round"/><polygon class="hd" points="330,190 317,182 317,198" fill="var(--blue)"/><rect class="" x="373.8" y="149" width="92.5" height="82" rx="8" fill="#fff" stroke="none" stroke-width="2"/><image class="ic" data-i="yaml" x="382" y="155" width="76.1" height="70"/><text x="420" y="255" font-size="13" fill="var(--fg)" text-anchor="middle" font-weight="700">YAML IR KFP 2.0</text><path class="ln" d="M500,190 L617,190" pathLength="1" fill="none" stroke="var(--blue)" stroke-width="3.5" stroke-linecap="round"/><polygon class="hd" points="630,190 617,182 617,198" fill="var(--blue)"/><image class="ic" data-i="kf" x="679.8" y="150" width="80.4" height="80"/><text x="720" y="255" font-size="13" fill="var(--fg)" text-anchor="middle" font-weight="700">pipeline server</text></g><g class="st " data-f="2" data-t="2" data-delay="1.0"><rect class="frame" x="120" y="328" width="760" height="44" rx="22" fill="var(--card)" stroke="var(--line)" stroke-width="2"/><text x="500" y="355" font-size="14" fill="var(--fg2)" text-anchor="middle" font-weight="700">da qui in poi identico all'uso diretto dell'SDK KFP</text></g><g class="st " data-f="3" data-t="3" data-delay="0.0"><rect class="frame" x="180" y="83" width="640" height="54" rx="27" fill="#17291A" stroke="var(--green)" stroke-width="2"/><text x="500" y="115.4" font-size="15" fill="#CDEBCD" text-anchor="middle" font-weight="700">Standard Data Science</text></g><g class="st " data-f="3" data-t="3" data-delay="0.4"><rect class="frame" x="180" y="168" width="640" height="54" rx="27" fill="#17291A" stroke="var(--green)" stroke-width="2"/><text x="500" y="200.4" font-size="15" fill="#CDEBCD" text-anchor="middle" font-weight="700">PyTorch · TensorFlow</text></g><g class="st " data-f="3" data-t="3" data-delay="0.8"><rect class="frame" x="180" y="253" width="640" height="54" rx="27" fill="#17291A" stroke="var(--green)" stroke-width="2"/><text x="500" y="285.4" font-size="15" fill="#CDEBCD" text-anchor="middle" font-weight="700">TrustyAI · ROCm</text></g><g class="st " data-f="3" data-t="3" data-delay="1.2000000000000002"><rect class="frame" x="180" y="338" width="640" height="54" rx="27" fill="#2B1A1C" stroke="var(--red)" stroke-width="2"/><text x="500" y="370.4" font-size="15" fill="#FFB3B3" text-anchor="middle" font-weight="700">code-server · RStudio · Minimal · CUDA</text></g></g>
+<g class="scene" data-scene="2"><g class="st " data-f="1" data-t="1" data-delay="0.0"><rect class="frame" x="60" y="130" width="420" height="160" rx="14" fill="var(--card)" stroke="var(--green)" stroke-width="3"/><image class="ic" data-i="kf" x="119.8" y="170" width="80.4" height="80"/><text x="300" y="215" font-size="18" fill="var(--fg)" text-anchor="start" font-weight="800">1  pipeline server</text></g><g class="st " data-f="1" data-t="1" data-delay="0.6"><rect class="frame" x="520" y="130" width="420" height="160" rx="14" fill="var(--card)" stroke="var(--blue)" stroke-width="3"/><image class="ic" data-i="jup" x="585.8" y="170" width="68.4" height="80"/><text x="760" y="215" font-size="18" fill="var(--fg)" text-anchor="start" font-weight="800">2  workbench</text></g><g class="st " data-f="1" data-t="1" data-delay="1.4"><path class="ln" d="M490,210 L507,210" pathLength="1" fill="none" stroke="var(--green)" stroke-width="3.5" stroke-linecap="round"/><polygon class="hd" points="520,210 507,202 507,218" fill="var(--green)"/><image class="ic" data-i="warn" x="99.3" y="332" width="61.4" height="56"/><rect class="frame" x="180" y="325" width="760" height="70" rx="35" fill="#2D2411" stroke="var(--amber)" stroke-width="2"/><text x="560" y="364.7" font-size="13" fill="#FFD9A0" text-anchor="middle" font-weight="700">workbench creata prima: ferma, aggiungi una variabile d'ambiente, riavvia</text></g><g class="st " data-f="2" data-t="2"><rect class="frame" x="30" y="93" width="440" height="54" rx="27" fill="#14304A" stroke="var(--blue)" stroke-width="2"/><text x="250" y="125" font-size="14" fill="#CFE4FF" text-anchor="middle" font-weight="700">Display Name: nome nella UI</text><rect class="frame" x="530" y="93" width="440" height="54" rx="27" fill="#17291A" stroke="var(--green)" stroke-width="2"/><text x="750" y="125" font-size="14" fill="#CDEBCD" text-anchor="middle" font-weight="700">Image Name: pull completo</text><rect class="frame" x="120" y="193" width="760" height="54" rx="27" fill="#2D2411" stroke="var(--amber)" stroke-width="2"/><text x="500" y="225" font-size="14" fill="#FFD9A0" text-anchor="middle" font-weight="700">Pipeline Properties › Generic Node Defaults › Runtime Image</text><rect class="frame" x="120" y="273" width="760" height="54" rx="27" fill="var(--card)" stroke="var(--line)" stroke-width="2"/><text x="500" y="305" font-size="14" fill="var(--fg2)" text-anchor="middle" font-weight="700">o per un nodo: Open Properties › Node Properties</text></g><g class="st " data-f="3" data-t="3" data-delay="0.0"><rect class="frame" x="70" y="85" width="380" height="50" rx="25" fill="#14304A" stroke="var(--blue)" stroke-width="2"/><text x="260" y="114.7" font-size="13" fill="#CFE4FF" text-anchor="middle" font-weight="700" class="mono" xml:space="preserve">AWS_ACCESS_KEY_ID</text><path class="ln" d="M460,135 L527,135" pathLength="1" fill="none" stroke="var(--amber)" stroke-width="3" stroke-linecap="round"/><polygon class="hd" points="540,135 527,127 527,143" fill="var(--amber)"/><rect class="frame" x="600" y="110" width="320" height="50" rx="25" fill="#2D2411" stroke="var(--amber)" stroke-width="2"/><text x="760" y="139.3" font-size="12" fill="#FFD9A0" text-anchor="middle" font-weight="700" class="mono" xml:space="preserve">secret aws-connection-…</text></g><g class="st " data-f="3" data-t="3" data-delay="0.3"><rect class="frame" x="70" y="163" width="380" height="50" rx="25" fill="#14304A" stroke="var(--blue)" stroke-width="2"/><text x="260" y="192.7" font-size="13" fill="#CFE4FF" text-anchor="middle" font-weight="700" class="mono" xml:space="preserve">AWS_SECRET_ACCESS_KEY</text><path class="ln" d="M460,213 L527,213" pathLength="1" fill="none" stroke="var(--amber)" stroke-width="3" stroke-linecap="round"/><polygon class="hd" points="540,213 527,205 527,221" fill="var(--amber)"/><rect class="frame" x="600" y="188" width="320" height="50" rx="25" fill="#2D2411" stroke="var(--amber)" stroke-width="2"/><text x="760" y="217.3" font-size="12" fill="#FFD9A0" text-anchor="middle" font-weight="700" class="mono" xml:space="preserve">secret aws-connection-…</text></g><g class="st " data-f="3" data-t="3" data-delay="0.6"><rect class="frame" x="70" y="241" width="380" height="50" rx="25" fill="#17291A" stroke="var(--green)" stroke-width="2"/><text x="260" y="270.7" font-size="13" fill="#CDEBCD" text-anchor="middle" font-weight="700" class="mono" xml:space="preserve">AWS_S3_ENDPOINT</text><path class="ln" d="M460,291 L527,291" pathLength="1" fill="none" stroke="var(--amber)" stroke-width="3" stroke-linecap="round"/><polygon class="hd" points="540,291 527,283 527,299" fill="var(--amber)"/><rect class="frame" x="600" y="266" width="320" height="50" rx="25" fill="#2D2411" stroke="var(--amber)" stroke-width="2"/><text x="760" y="295.3" font-size="12" fill="#FFD9A0" text-anchor="middle" font-weight="700" class="mono" xml:space="preserve">secret aws-connection-…</text></g><g class="st " data-f="3" data-t="3" data-delay="0.8999999999999999"><rect class="frame" x="70" y="319" width="380" height="50" rx="25" fill="#17291A" stroke="var(--green)" stroke-width="2"/><text x="260" y="348.7" font-size="13" fill="#CDEBCD" text-anchor="middle" font-weight="700" class="mono" xml:space="preserve">AWS_S3_BUCKET</text><path class="ln" d="M460,369 L527,369" pathLength="1" fill="none" stroke="var(--amber)" stroke-width="3" stroke-linecap="round"/><polygon class="hd" points="540,369 527,361 527,377" fill="var(--amber)"/><rect class="frame" x="600" y="344" width="320" height="50" rx="25" fill="#2D2411" stroke="var(--amber)" stroke-width="2"/><text x="760" y="373.3" font-size="12" fill="#FFD9A0" text-anchor="middle" font-weight="700" class="mono" xml:space="preserve">secret aws-connection-…</text></g><g class="st " data-f="3" data-t="3" data-delay="1.4"><rect class="frame" x="120" y="420" width="760" height="40" rx="20" fill="var(--card)" stroke="var(--line)" stroke-width="2"/><text x="500" y="444.7" font-size="13" fill="var(--fg2)" text-anchor="middle" font-weight="700">per ogni voce: Environment Variable, Secret Name e Secret Key</text></g></g>
+<g class="scene" data-scene="3"><g class="st " data-f="1" data-t="1" data-delay="0.0"><circle cx="60" cy="90" r="20" fill="#14304A" stroke="var(--blue)" stroke-width="2.5"/><text x="60" y="97" font-size="18" fill="var(--fg)" text-anchor="middle" font-weight="800">1</text><rect class="frame" x="120" y="65" width="760" height="50" rx="25" fill="#14304A" stroke="var(--blue)" stroke-width="2"/><text x="500" y="95" font-size="14" fill="#CFE4FF" text-anchor="middle" font-weight="700">Elyra Pipeline Editor dal launcher</text></g><g class="st " data-f="1" data-t="1" data-delay="0.35"><circle cx="60" cy="168" r="20" fill="#17291A" stroke="var(--green)" stroke-width="2.5"/><text x="60" y="175" font-size="18" fill="var(--fg)" text-anchor="middle" font-weight="800">2</text><rect class="frame" x="120" y="143" width="760" height="50" rx="25" fill="#17291A" stroke="var(--green)" stroke-width="2"/><text x="500" y="173" font-size="14" fill="#CDEBCD" text-anchor="middle" font-weight="700">trascina notebook e script sul canvas</text></g><g class="st " data-f="1" data-t="1" data-delay="0.7"><circle cx="60" cy="246" r="20" fill="#2D2411" stroke="var(--amber)" stroke-width="2.5"/><text x="60" y="253" font-size="18" fill="var(--fg)" text-anchor="middle" font-weight="800">3</text><rect class="frame" x="120" y="221" width="760" height="50" rx="25" fill="#2D2411" stroke="var(--amber)" stroke-width="2"/><text x="500" y="251" font-size="14" fill="#FFD9A0" text-anchor="middle" font-weight="700">Output Port → Input Port: il DAG</text></g><g class="st " data-f="1" data-t="1" data-delay="1.0499999999999998"><circle cx="60" cy="324" r="20" fill="#14304A" stroke="var(--blue)" stroke-width="2.5"/><text x="60" y="331" font-size="18" fill="var(--fg)" text-anchor="middle" font-weight="800">4</text><rect class="frame" x="120" y="299" width="760" height="50" rx="25" fill="#14304A" stroke="var(--blue)" stroke-width="2"/><text x="500" y="329" font-size="14" fill="#CFE4FF" text-anchor="middle" font-weight="700">Open Properties: input e output file</text></g><g class="st " data-f="1" data-t="1" data-delay="1.4"><circle cx="60" cy="402" r="20" fill="var(--card)" stroke="var(--line)" stroke-width="2.5"/><text x="60" y="409" font-size="18" fill="var(--fg)" text-anchor="middle" font-weight="800">5</text><rect class="frame" x="120" y="377" width="760" height="50" rx="25" fill="var(--card)" stroke="var(--line)" stroke-width="2"/><text x="500" y="407" font-size="14" fill="var(--fg2)" text-anchor="middle" font-weight="700">opzionale: variabili, secret, tolerations GPU</text></g><g class="st " data-f="1" data-t="1" data-delay="1.75"><circle cx="60" cy="480" r="20" fill="#17291A" stroke="var(--green)" stroke-width="2.5"/><text x="60" y="487" font-size="18" fill="var(--fg)" text-anchor="middle" font-weight="800">6</text><rect class="frame" x="120" y="455" width="760" height="50" rx="25" fill="#17291A" stroke="var(--green)" stroke-width="2"/><text x="500" y="485" font-size="14" fill="#CDEBCD" text-anchor="middle" font-weight="700">play: sottometti al pipeline server</text></g><g class="st " data-f="2" data-t="2"><rect class="frame" x="30" y="113" width="440" height="54" rx="27" fill="#2D2411" stroke="var(--amber)" stroke-width="2"/><text x="250" y="145" font-size="14" fill="#FFD9A0" text-anchor="middle" font-weight="700">file creato nel task</text><path class="ln" d="M480,167 L507,167" pathLength="1" fill="none" stroke="var(--red)" stroke-width="3" stroke-linecap="round"/><polygon class="hd" points="520,167 507,159 507,175" fill="var(--red)"/><rect class="frame" x="530" y="113" width="440" height="54" rx="27" fill="#2B1A1C" stroke="var(--red)" stroke-width="2"/><text x="750" y="145" font-size="14" fill="#FFB3B3" text-anchor="middle" font-weight="700">perso a fine esecuzione</text></g><g class="st " data-f="2" data-t="2" data-delay="0.8"><rect class="frame" x="30" y="213" width="440" height="54" rx="27" fill="#17291A" stroke="var(--green)" stroke-width="2"/><text x="250" y="245" font-size="14" fill="#CDEBCD" text-anchor="middle" font-weight="700">Output File dichiarato</text><path class="ln" d="M480,267 L507,267" pathLength="1" fill="none" stroke="var(--green)" stroke-width="3" stroke-linecap="round"/><polygon class="hd" points="520,267 507,259 507,275" fill="var(--green)"/><image class="ic" data-i="minio" x="722" y="239" width="56" height="56"/><text x="830" y="275" font-size="14" fill="var(--fg)" text-anchor="start" font-weight="700">bucket S3</text></g><g class="st " data-f="2" data-t="2" data-delay="1.4"><rect class="frame" x="120" y="358" width="760" height="44" rx="22" fill="#17291A" stroke="var(--green)" stroke-width="2"/><text x="500" y="385" font-size="14" fill="#CDEBCD" text-anchor="middle" font-weight="700">disponibile ai task successivi</text></g><g class="st " data-f="3" data-t="3"><rect class="frame" x="40" y="110" width="440" height="250" rx="14" fill="var(--card)" stroke="var(--blue)" stroke-width="3"/><image class="ic" data-i="minio" x="100" y="160" width="60" height="60"/><text x="280" y="180" font-size="16" fill="var(--fg)" text-anchor="start" font-weight="800">Output file (S3)</text><rect class="frame" x="70" y="238" width="380" height="44" rx="22" fill="#17291A" stroke="var(--green)" stroke-width="2"/><text x="260" y="264.3" font-size="12" fill="#CDEBCD" text-anchor="middle" font-weight="700">facile, nessuna risorsa extra</text><rect class="frame" x="70" y="295" width="380" height="40" rx="20" fill="#2B1A1C" stroke="var(--red)" stroke-width="2"/><text x="260" y="319.3" font-size="12" fill="#FFB3B3" text-anchor="middle" font-weight="700">letture e scritture lente</text></g><g class="st " data-f="3" data-t="3" data-delay="0.8"><rect class="frame" x="520" y="110" width="440" height="250" rx="14" fill="var(--card)" stroke="var(--amber)" stroke-width="3"/><image class="ic" data-i="st" x="587.2" y="160" width="45.6" height="60"/><text x="700" y="180" font-size="16" fill="var(--fg)" text-anchor="start" font-weight="800">Volumi montati</text><rect class="frame" x="550" y="238" width="380" height="44" rx="22" fill="#17291A" stroke="var(--green)" stroke-width="2"/><text x="740" y="264.3" font-size="12" fill="#CDEBCD" text-anchor="middle" font-weight="700">grandi dataset, anche come cache</text><rect class="frame" x="550" y="295" width="380" height="40" rx="20" fill="#2B1A1C" stroke="var(--red)" stroke-width="2"/><text x="740" y="319" font-size="11" fill="#FFB3B3" text-anchor="middle" font-weight="700">serve una PVC; a livello pipeline niente parallelo</text></g></g>
+<g class="scene" data-scene="4"><g class="st " data-f="1" data-t="1" data-delay="0.0"><circle cx="60" cy="110" r="22" fill="#14304A" stroke="var(--blue)" stroke-width="2.5"/><text x="60" y="117" font-size="18" fill="var(--fg)" text-anchor="middle" font-weight="800">1</text><rect class="frame" x="100" y="82" width="800" height="56" rx="28" fill="#14304A" stroke="var(--blue)" stroke-width="2"/><text x="500" y="115" font-size="14" fill="#CFE4FF" text-anchor="middle" font-weight="700">Run Pipeline</text></g><g class="st " data-f="1" data-t="1" data-delay="0.4"><circle cx="60" cy="205" r="22" fill="#17291A" stroke="var(--green)" stroke-width="2.5"/><text x="60" y="212" font-size="18" fill="var(--fg)" text-anchor="middle" font-weight="800">2</text><rect class="frame" x="100" y="177" width="800" height="56" rx="28" fill="#17291A" stroke="var(--green)" stroke-width="2"/><text x="500" y="210" font-size="14" fill="#CDEBCD" text-anchor="middle" font-weight="700">manifest YAML al pipeline server</text></g><g class="st " data-f="1" data-t="1" data-delay="0.8"><circle cx="60" cy="300" r="22" fill="#2D2411" stroke="var(--amber)" stroke-width="2.5"/><text x="60" y="307" font-size="18" fill="var(--fg)" text-anchor="middle" font-weight="800">3</text><rect class="frame" x="100" y="272" width="800" height="56" rx="28" fill="#2D2411" stroke="var(--amber)" stroke-width="2"/><text x="500" y="305" font-size="14" fill="#FFD9A0" text-anchor="middle" font-weight="700">Run details: log dei task in dashboard</text></g><g class="st " data-f="1" data-t="1" data-delay="1.2000000000000002"><circle cx="60" cy="395" r="22" fill="#14304A" stroke="var(--blue)" stroke-width="2.5"/><text x="60" y="402" font-size="18" fill="var(--fg)" text-anchor="middle" font-weight="800">4</text><rect class="frame" x="100" y="367" width="800" height="56" rx="28" fill="#14304A" stroke="var(--blue)" stroke-width="2"/><text x="500" y="400" font-size="14" fill="#CFE4FF" text-anchor="middle" font-weight="700">bucket: cartella pipeline + timestamp con output e codice</text></g><g class="st " data-f="2" data-t="2"><image class="ic" data-i="warn" x="91.6" y="165" width="76.7" height="70"/><rect class="frame" x="210" y="165" width="700" height="70" rx="35" fill="#2D2411" stroke="var(--amber)" stroke-width="2"/><text x="560" y="205" font-size="14" fill="#FFD9A0" text-anchor="middle" font-weight="700">i log Python non finiscono più su S3: stanno nella dashboard RHOAI</text><rect class="frame" x="210" y="288" width="700" height="44" rx="22" fill="var(--card)" stroke="var(--line)" stroke-width="2"/><text x="560" y="314.7" font-size="13" fill="var(--fg2)" text-anchor="middle" font-weight="700">servono le runtime image Elyra dalla versione 2025.2</text></g><g class="st " data-f="3" data-t="3" data-delay="0.0"><rect class="frame" x="40" y="103" width="440" height="54" rx="27" fill="#14304A" stroke="var(--blue)" stroke-width="2"/><text x="260" y="134.3" font-size="12" fill="#CFE4FF" text-anchor="middle" font-weight="700" class="mono" xml:space="preserve">data_ingestion.py</text><path class="ln" d="M490,157 L557,157" pathLength="1" fill="none" stroke="var(--blue)" stroke-width="3" stroke-linecap="round"/><polygon class="hd" points="570,157 557,149 557,165" fill="var(--blue)"/><rect class="frame" x="630" y="130" width="300" height="54" rx="27" fill="#14304A" stroke="var(--blue)" stroke-width="2"/><text x="780" y="161.7" font-size="13" fill="#CFE4FF" text-anchor="middle" font-weight="700" class="mono" xml:space="preserve">data.csv</text></g><g class="st " data-f="3" data-t="3" data-delay="0.4"><rect class="frame" x="40" y="213" width="440" height="54" rx="27" fill="#17291A" stroke="var(--green)" stroke-width="2"/><text x="260" y="244.3" font-size="12" fill="#CDEBCD" text-anchor="middle" font-weight="700" class="mono" xml:space="preserve">data_preprocessing.py</text><path class="ln" d="M490,267 L557,267" pathLength="1" fill="none" stroke="var(--green)" stroke-width="3" stroke-linecap="round"/><polygon class="hd" points="570,267 557,259 557,275" fill="var(--green)"/><rect class="frame" x="630" y="240" width="300" height="54" rx="27" fill="#17291A" stroke="var(--green)" stroke-width="2"/><text x="780" y="271.7" font-size="13" fill="#CDEBCD" text-anchor="middle" font-weight="700" class="mono" xml:space="preserve">clean-data.csv</text></g><g class="st " data-f="3" data-t="3" data-delay="0.8"><rect class="frame" x="40" y="323" width="440" height="54" rx="27" fill="#2D2411" stroke="var(--amber)" stroke-width="2"/><text x="260" y="354.3" font-size="12" fill="#FFD9A0" text-anchor="middle" font-weight="700" class="mono" xml:space="preserve">data_training_and_forecasting.py</text><path class="ln" d="M490,377 L557,377" pathLength="1" fill="none" stroke="var(--amber)" stroke-width="3" stroke-linecap="round"/><polygon class="hd" points="570,377 557,369 557,385" fill="var(--amber)"/><rect class="frame" x="630" y="350" width="300" height="54" rx="27" fill="#2D2411" stroke="var(--amber)" stroke-width="2"/><text x="780" y="381.7" font-size="13" fill="#FFD9A0" text-anchor="middle" font-weight="700" class="mono" xml:space="preserve">forecast-data.csv</text></g><g class="st " data-f="3" data-t="3" data-delay="1.6"><image class="ic" data-i="minio" x="105" y="415" width="50" height="50"/><rect class="frame" x="180" y="420" width="760" height="40" rx="20" fill="var(--card)" stroke="var(--line)" stroke-width="2"/><text x="560" y="444.3" font-size="12" fill="var(--fg2)" text-anchor="middle" font-weight="700" class="mono" xml:space="preserve">dspa-elyra-bucket: cartella issues_prediction-timestamp</text></g></g>
+</svg>
+  </div>
+  <p class="rot">↻ gira il telefono in orizzontale per vedere meglio lo schema</p>
+  <p class="cap" id="cap" aria-live="polite"></p>
+  <div class="ctrl">
+    <button class="btn" id="prev" type="button" aria-label="Passo precedente">◀ Indietro</button>
+    <div class="steps" id="steps" aria-hidden="true"></div>
+    <button class="btn primary" id="next" type="button" aria-label="Passo successivo">Avanti ▶</button>
+    <button class="btn" id="auto" type="button" aria-pressed="true">Pausa</button>
+  </div>
+  <nav class="scenes" id="scenes" aria-label="Scene"></nav>
+  <footer>AI267 · cap. 6 · 6.3 (appunti Obsidian + manuale AI267 RHOAI 3.3). Valori d'esempio: progetto dspa-elyra, pipeline issues_prediction, bucket dspa-elyra-bucket, file data.csv, clean-data.csv e forecast-data.csv. Errori negli appunti: il passo 6 dell'esercizio cita «i log di ogni nodo» nel bucket S3 mentre la nota dice che i log Python non sono più salvati su S3 ma nella dashboard; l'elenco delle immagini con Elyra include PyTorch e TensorFlow mentre si dice che non è disponibile nelle immagini CUDA (basate sulle stesse famiglie): da verificare sul manuale; «precedeto» nel prefisso aws-connection-.
+    <span class="hint"> · <kbd>←</kbd> <kbd>→</kbd> per i passi</span></footer>
+</main>
+
+<script>
+(function(){
+  "use strict";
+  var META = [{"title": "Elyra: pipeline senza scrivere il DAG", "caps": ["Notebook che scarica, pulisce e addestra: Elyra li collega in sequenza con un editor visuale in JupyterLab", "Sotto il cofano converte in YAML IR di KFP 2.0 e lo importa nel pipeline server; i nodi diventano component e task", "Disponibile solo in alcune immagini JupyterLab: non in code-server, RStudio, Minimal e CUDA"]}, {"title": "Runtime configuration, runtime image e S3", "caps": ["Il pipeline server va creato prima della workbench: così la runtime configuration nasce da sola", "Runtime image personalizzata con Display Name e Image Name; default da Generic Node Defaults o per singolo nodo", "Accesso a S3: una variabile d'ambiente per ogni chiave del secret aws-connection-…"]}, {"title": "Costruire la pipeline", "caps": ["Dal launcher: Elyra Pipeline Editor; trascini notebook o script, colleghi Output Port e Input Port, imposti input e output", "Output file dichiarati: restano per i task successivi e finiscono nel bucket S3; senza dichiararli il container li perde", "Output su S3 (facile, lento) o volumi montati (grandi dataset, cache); un volume di pipeline blocca il parallelismo"]}, {"title": "Salvare, eseguire, esercizio", "caps": ["Run Pipeline: Elyra crea il manifest YAML e lo invia al server; Run details per i log; il bucket ha output e codice dei task", "I log degli script Python sono nel visualizzatore della dashboard, non più su S3", "Esercizio issues_prediction: tre script, output data.csv, clean-data.csv e forecast-data.csv, verificati in MinIO"]}];
+  var ICONS = {"warn": "data:image/png;base64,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", "yaml": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAAC4CAMAAACRpFNtAAACWFBMVEUAAAAAAADLFx4AAAAAAAD/AAAAAADXGCAAAAC0AADKFh3LFx3KFh0AAAAAAADJGRrKFh3KFh3KFh1/AADKFSO9GhrRBw/WACjIEyHMMzPaJCSZAACqACriHBwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACpQ0QhAAAAyHRSTlMA/v5RtwGV/jAD0TGnz3QOTpBvAhQJCwYmBQcFBgkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKinqzMAAAbdSURBVHja7Zzrets2DIZpSaQk6uTETtJ02/3f5tymzRLxIwlSBgOtws+m1uPXOBIApZoTlknRZcKPaN7+2quzXcu4KK3uK50H5GTIj5g9T+je/qzV2FYrac83vjuL72uc6o0/xfxbIUPlSDveXSNewyAbVxP+uFYPrUtSDfcn8RrXTPp4HTOsBWBU7QODSswp/F3CEvkVevWIFFJVS0HjavJ/hXe71L2FHBzu7rUOgnFFDOv2q58rLKO63B3E56+nU64y32M3ir3v7n5/lfgMPWpcUcNS3zwYPO7uN646K+B1Khx7+dxd5VUqU8S1tLp6Mar2kcO2siqVOQbvjb0/Qaxm0Ii/UumSPeu/T2htq4CwuHtGpdLEYjYssz65OwdIcqVSR8F7f+x9kyuHu/srlWzDCiuEy91TKxUT1V8fir0/xfYcGklLJl3UsLR6qmLC4+5e45ro6us+KuS8Vohdqeh2vmIBUfRkMscDw0Xbdu0Ti5vdL0WNq0s2LBh7B7Vi43J3cqXSxHnd2PvjoL7O9PaVxd2pyYRiWOCIe1buP54VDwmtUiGoDZRZt2DrRGQ2dyclE4Jh3XoOFqQ/cGAcVGHjqmMh4ZP1aTf2/jh/aP1qy2R3SqUyEeLBRY3wROhanH1SqqxxmTBpp6KxV8P6i8vdY8mko4Q1t8z63SS9rKMyS/eUUqnQDOsK+ljaU7h8YyMJJZOZkvpR7P2uf0WB5zLnq4hxkQxL6b+t9+gBGisLm0oabzJpKBUMai++V4duHGDpnkaSSUOqKd324kfzcToS7chTAgcrFZJhwdjbBxxoYLMtbzKhlMbAC+yH39zl5OmeRoyLYlhLeIYAGttXPhKTa1iwvfgpLrmphNHd6cblHOjd0c4qU4COsOVzd38yiZyCUexdOTNwooFRJSbLsFDsXR+e+qLu7q9UwoYFRjuOB+iLrYpld5pxOb160F50+4luPOA7XwVHiyHDuhI6vKAzYS+MttUlG1Y89npTCae7RysVdwjkWj/0Y/dIz1jMx5PJDBQykLZO0GIHp7uHjQv0tmF7sdeu/OWehVndPZhMgGGBKa6vtzAUGpbEjQuM5DQ44i7LPwuSJ1usnRJOJhPicL9dZX0CltE4bctrXB3ykHO1RRbG0tFbqaBFgouyWziY3d2T36FChk0KqeyLLg9SI5DYFDcmvO5OBbng7cUU2xpFgAQ3aIgycJJQQfSL3crBe74igqDRTrq7cxZcRJBLbIPmy92dBrI59vK7Ow1Eb4697O5OAgluL6a5e/+lIPeIvV8zLFlr5NXeh4Oxe0oB0Rvr3iLDEhqIE3tbopRaRiOBoNHO+DAS5GEsl91JIGC0Q5SxLeXucRA02nnUz6h7spa+dwqbwstodbS9SPJZd+x+U6b+Mo24ox1yIwEtOTO5exSkh6Md4ncBgZsru0dBQOylWwe8Fcfj7jEQEHtT/BVEPCZ3j4M8bImgqCjg6Z5GQFDsTclpYPuRyd0jIGABK+17INsavwDEvbWTWPfB2xkc3dMwCDjiJlbiWn23RbqnMRA39iZGTxQt7LMuC4K2F1PzGexbMLRTgiCozErvH/S2RDslBII2x9O/Aux+33/zKQSCYu85A2QoMSwJgYD2Yk5WRpfe7UvBQU+/rcwKHmha3mGJU14Ma1mynnMdwIPKgfyPRDsH88znuKf5Qx+HHHLIHy6dR+77hC3P37hrau54tRFtU5liS7Pd1t01KSBm6x60FBCiSib5IM3G3WExICSVnPYA0mzbt5UDEn8FYnADWhDItOnCgyCQmErC9x0kgUxbbqBIAgmrJHInSBTItOEKoCiQ0LscY/doZIFM+dfmZIH4VTLvDOSUfY9RGojJvVkqDeSUe5FcHIjJ+5g8EFTOU+7HygMxedfh5YG4KiHdhhcI0mS9n0AgyFoltNeRSARp4rlw2gXIZ5WgXDjN8kCaJqwSmAvnWiBIHTZ4qEMlEQQFpSmsEKMkmpYKqgQrRCZISCW1J/eLNC2YKOZALuykgvhVMvuKMaEgXpV4s4xQEGhBvnNhowSDYJV0/rQvFQTaUEAhckFm8lsDO9kgpNdWffjvckFM2jvR5IKoJIVIBjFJ50DBICrp7CgZxKQczCWDdClv25MMktSoFg2S8pY60SDRFku9F5COPpeTDZIwvBYOQn/dnnCQoErmPYF01Mm1dJCASuZ9gXTEIal4EK9K5r2B1LSptXwQz5zN7A+kJq0R7AAEqsTsEaSm7HXsAQSoxOwTpCZsdewCxFGJUTsFmXPWbCSCqPmjmFrtFkRlXIgJg9zG+QkiGSRJDpAD5AA5QA6QA+QAOUAOkAPkADlA/nSQrjHb5F+eIX3LY7qErQAAAABJRU5ErkJggg==", "kf": "data:image/png;base64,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", "minio": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAADICAMAAACahl6sAAACWFBMVEX+/v7GK0f////RUmnxy9HIM07DHTvEID745unWZXnjmabMQlvad4n01dvPSmLnp7Leg5TsuML23eHqsrzgjZzYbID///8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABFgXaSAAAAyHRSTlP+/6n/////////////////////////lwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMXxn/gAAATRSURBVHja7Z3blqQgDEVlEFBRtEpr/v9Tpy7dEgR6XPMwK8eV89hPtTvkQkiqmkYkEolEIpFIJBKJauq6C0DcRh2MCXppoU0xeGedespZFQZca3iriKy/YXJsShmVakHkWKzKZB94HEOBQxnbo3FMqihj0U5X78okymF5fJt4RnLKDFR6HG0MWHrbeoo1IoH4aID3UWo9QWkhT9bXp+5CTCoBB2T9dnW3B6nOxMiFU6zMu4vEYzSRND/hgZCPHElcjwPy/Zlp1iAkM5yz9+U/oyST6NlqKJLAJBOtyqdoRUsmM8nsa5FEw6X2A8l3HEBJJjda/SYF7+Cw/J2WjalDbBbL34Oq1YmLg/J3WpIoMxWsFRAvV0cSJH8nSSMj6d82MXdEEp9EKf0iwSkeE5KQkjiD1ImYSTpxCUkXXiQ4l8UhkhiXlCXvy6/dcEgUJUls4l/X+Amxd2qsPmQa43rIbvah9/smWXFItipJa45hmbtNYrmSkbgFqoNKbDIe65gJlMQlJDfl+gaTRKVvJE+SFYmkp36yHe73HSqJG1KSBewRi9hkSLM/1myEJiRpQ2KeoEA6SgJzqSqSBFLVa2CQ5k6e5OwATUJbK8iH610mQj7v7nFpLDSJJjw7aBvy1yw4k9zHJEjF6Q6s0qQZjHteziPIPQauGelUBXtMG7ESBirgx0L+izEY5mx9m+OQyHcvQek0LqpckeyBC6M/N2lbAdnPFsQtdzXJkKkuvmYBVI7LYRZQFwcFPf+rx3HIVBcpuYet1jvzE8gGAnIz2Qw2JMhcGpMFBCnOYAP6yFLkqEStgMJhYPPIwyazyrciyD4470aIURq1kVl/XfIitheS9FzN9Iaui/N1LQCHaZsKSPyjZ/+mrpyfmhrIHrOYdh/SKYd7UwNpK51shlNNZp/WKIHEibTAfc4sTp0UQHZHYtr9DSQJxumZHIQcQJb1SXxYM3QEIAMhBSVLgwy2/IRzBBno/Bbz8cVk5i8F6UbHe0OpM7Vp5QRk9Zb5QiJZOjxshkSQsGqnakNo7NZesv9zW1mrZDkTRLZZs4ZbDcRMLJ/P6//nIoj5FJScr+htcwLEWD/xfqctZLgSiO073mvShUDU6nx72vB8X7/9sBbd9gV7PO7cV5COu4VTr7Kddqdv7Jtxh8g7jTmG9TPAvmFysO4FDOcHhEcQGrG6xeTdRjNgLIDq9F39Ly1TxoPJeyoc/IneL1uD7K3PGgZvENKP+ySHOdQwWIPsBvkq3ueQRyoIkLiE8Aq9a24Nq7YVACR6yDP0zjpPf2qcKt14tvfCGkatG891997kJe4HAwKkehsnGBAgo61iPNp6p5F3K6uGgQAy2xMYCCClLwJzqm+rnsQU5H4KAwAkG9MoYgCAHE5WBYM/SBqzqhj8QZIH3DoGf5CYDX/E4A/iY6OqPVnIsATZP95f+23MQb6C74m2IXOQx2uG9FT3kznIs1VysonLG6Q934tmDrL+w/ULen9SQAREQAREQAREQAREQAREQAREQAREQAREQAREQAREQAREQAREQAREQAREQATkv6jbvzEMHCR+VTE6yE6i8X9m3l8E5IvkAiCf37C5AsjbTy4B8iSx1wB5TjyHa4A8l8IbkUgkEolEIpFIJLqafl1Dv/8A+j0sChGmGOMAAAAASUVORK5CYII=", "jup": "data:image/png;base64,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", "st": "data:image/png;base64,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"};
+  var RM = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var svg = document.getElementById("svg");
+  Array.prototype.forEach.call(svg.querySelectorAll("image[data-i]"), function(im){
+    var u = ICONS[im.getAttribute("data-i")];
+    if (u) { im.setAttribute("href", u); }
+  });
+  var scenes = Array.prototype.slice.call(svg.querySelectorAll(".scene"));
+  var N = scenes.length;
+  var sc = 1, st = 1, auto = false, timer = null;
+
+  function inr(spec, n){
+    if (!spec) return false;
+    return spec.split(",").some(function(p){
+      p = p.trim(); if (!p) return false;
+      if (p.indexOf("-") >= 0){
+        var a = p.split("-"); var lo = +a[0]; var hi = a[1] === "" ? 999 : +a[1];
+        return n >= lo && n <= hi;
+      }
+      return n === +p;
+    });
+  }
+  function posAt(spec, n){
+    var best = null;
+    spec.split(";").forEach(function(p){
+      var kv = p.split(":"); if (+kv[0] <= n) best = kv[1];
+    });
+    if (!best) best = spec.split(";")[0].split(":")[1];
+    var xy = best.split(","); return "translate(" + xy[0] + "px," + xy[1] + "px)";
+  }
+  function trip(el){
+    var parts = el.getAttribute("data-trip").split(">");
+    var a = parts[0].split(","), b = parts[1].split(",");
+    var ta = "translate(" + a[0] + "px," + a[1] + "px)", tb = "translate(" + b[0] + "px," + b[1] + "px)";
+    if (RM){ el.style.transform = tb; return; }
+    var d = el.getAttribute("data-delay") || "0";
+    el.style.transition = "none"; el.style.transform = ta;
+    void el.getBoundingClientRect();
+    el.style.transition = ""; el.style.transitionDelay = d + "s";
+    el.style.transform = tb;
+    if (el.classList.contains("vanish")) el._vt = setTimeout(function(){ el.style.opacity = "0"; }, (1.15 + (+d)) * 1000);
+  }
+  function count(el, run, on){
+    var ab = el.getAttribute("data-count").split(">"), a = +ab[0], b = +ab[1];
+    var tx = el.querySelector("text.cnt"), suf = el.getAttribute("data-suf") || "";
+    function show(v){ tx.textContent = Math.round(v).toLocaleString("it-IT") + suf; }
+    if (el._ct) { clearInterval(el._ct); el._ct = null; }
+    if (!run || RM) { show(on ? b : a); return; }
+    var t0 = null, d = (+(el.getAttribute("data-delay") || 0)) * 1000, dur = 1800;
+    show(a);
+    var start = Date.now() + d;
+    el._ct = setInterval(function(){
+      var k = (Date.now() - start) / dur; if (k < 0) return;
+      if (k >= 1) { show(b); clearInterval(el._ct); el._ct = null; return; }
+      show(a + (b - a) * (1 - Math.pow(1 - k, 3)));
+    }, 40);
+  }
+  function apply(n, prevN){
+    var s = scenes[sc - 1];
+    Array.prototype.forEach.call(s.querySelectorAll(".st"), function(el){
+      var f = +el.getAttribute("data-f"), t = +el.getAttribute("data-t");
+      if (el._vt) { clearTimeout(el._vt); el._vt = null; }
+      if (el.classList.contains("vanish")) el.style.opacity = "";
+      var on = n >= f && n <= t;
+      var was = el.classList.contains("on");
+      el.classList.toggle("on", on); el.classList.toggle("off", !on);
+      var d = el.getAttribute("data-delay");
+      el.style.transitionDelay = (on && d && !was) ? d + "s" : "0s";
+      el.classList.toggle("hl", on && inr(el.getAttribute("data-hl"), n));
+      el.classList.toggle("dim", on && inr(el.getAttribute("data-dim"), n));
+      var p = el.getAttribute("data-pos");
+      if (p) el.style.transform = posAt(p, n);
+      if (el.hasAttribute("data-count")) count(el, on && n === f && n !== prevN, on);
+      if (el.hasAttribute("data-trip")){
+        if (on && n === f && n !== prevN) trip(el);
+        else if (!on) { /* resta nascosto */ }
+      }
+    });
+    Array.prototype.forEach.call(s.querySelectorAll("[data-on]"), function(el){
+      el.classList.toggle("is-on", inr(el.getAttribute("data-on"), n));
+    });
+  }
+  function nsteps(i){ return META[i - 1].caps.length; }
+  var capEl = document.getElementById("cap");
+  function setCap(txt){
+    if (RM){ capEl.textContent = txt; return; }
+    capEl.classList.add("fade");
+    setTimeout(function(){ capEl.textContent = txt; capEl.classList.remove("fade"); }, 180);
+  }
+  function ui(){
+    document.getElementById("snum").textContent = sc;
+    document.getElementById("stitle").textContent = META[sc - 1].title;
+    setCap(META[sc - 1].caps[st - 1]);
+    var sh = document.getElementById("steps"); sh.innerHTML = "";
+    for (var i = 1; i <= nsteps(sc); i++){
+      var b = document.createElement("i");
+      if (i < st) b.className = "done"; else if (i === st) b.className = "cur";
+      sh.appendChild(b);
+    }
+    Array.prototype.forEach.call(document.querySelectorAll(".sdot"), function(b, i){
+      if (i + 1 === sc) b.setAttribute("aria-current", "step"); else b.removeAttribute("aria-current");
+    });
+    var ab = document.getElementById("auto");
+    ab.textContent = auto ? "Pausa" : "▶ Auto";
+    ab.setAttribute("aria-pressed", auto ? "true" : "false");
+    try { history.replaceState(null, "", "#" + sc + "." + st); } catch(e) {}
+  }
+  function go(newSc, newSt){
+    var changed = newSc !== sc || !scenes[newSc - 1].classList.contains("cur");
+    var prevSt = changed ? 0 : st;
+    sc = newSc; st = newSt;
+    if (changed){
+      scenes.forEach(function(s, i){ s.classList.toggle("cur", i === sc - 1); });
+      var s = scenes[sc - 1];
+      s.classList.add("notr"); apply(0, -1);
+      void s.getBoundingClientRect();
+      s.classList.remove("notr");
+      // posizioni iniziali senza animazione
+      apply(st, 0);
+    } else {
+      apply(st, prevSt);
+    }
+    ui(); schedule();
+  }
+  function next(){
+    if (st < nsteps(sc)) go(sc, st + 1);
+    else if (sc < N) go(sc + 1, 1);
+    else { auto = false; ui(); schedule(); }
+  }
+  function prev(){
+    if (st > 1) go(sc, st - 1);
+    else if (sc > 1) go(sc - 1, nsteps(sc - 1));
+  }
+  function schedule(){
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (!auto) return;
+    var last = st === nsteps(sc);
+    timer = setTimeout(next, last ? 4600 : 3400);
+  }
+  function stopAuto(){ auto = false; }
+  document.getElementById("next").addEventListener("click", function(){ stopAuto(); next(); });
+  document.getElementById("prev").addEventListener("click", function(){ stopAuto(); prev(); });
+  document.getElementById("auto").addEventListener("click", function(){
+    auto = !auto;
+    if (auto && sc === N && st === nsteps(N)) { go(1, 1); return; }
+    ui(); schedule();
+  });
+  var nav = document.getElementById("scenes");
+  META.forEach(function(m, i){
+    var b = document.createElement("button");
+    b.className = "sdot"; b.type = "button"; b.textContent = i + 1;
+    b.setAttribute("aria-label", "Scena " + (i + 1) + ": " + m.title);
+    b.title = m.title;
+    b.addEventListener("click", function(){ stopAuto(); go(i + 1, 1); });
+    nav.appendChild(b);
+  });
+  document.addEventListener("keydown", function(ev){
+    if (ev.target && /^(INPUT|TEXTAREA)$/.test(ev.target.tagName)) return;
+    if (ev.key === "ArrowRight" || ev.key === "PageDown"){ ev.preventDefault(); stopAuto(); next(); }
+    else if (ev.key === "ArrowLeft" || ev.key === "PageUp"){ ev.preventDefault(); stopAuto(); prev(); }
+    else if (ev.key === "Home"){ stopAuto(); go(1, 1); }
+  });
+  function fromHash(){
+    var m = /^#(\d+)(?:\.(\d+))?$/.exec(location.hash || "");
+    if (!m) return null;
+    var s = Math.min(Math.max(+m[1], 1), N);
+    var p = m[2] ? Math.min(Math.max(+m[2], 1), nsteps(s)) : 1;
+    return { s: s, p: p, explicit: !!m[2] };
+  }
+  var h = fromHash();
+  if (h && h.explicit) auto = false;
+  go(h ? h.s : 1, h ? h.p : 1);
+  window.addEventListener("hashchange", function(){
+    var x = fromHash(); if (!x) return;
+    if (x.s === sc && x.p === st) return;
+    stopAuto(); go(x.s, x.p);
+  });
+})();
+</script>
+
+<script>/*vita-schemi-js*/(function(){try{
+ if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+ var P = document.querySelectorAll("#svg .ar:not(.dsh) path.ln");
+ Array.prototype.forEach.call(P, function(p){
+  var L = p.getTotalLength(); if (!(L > 24)) return;
+  var c = p.cloneNode(false); c.setAttribute("class","flow"); c.removeAttribute("pathLength");
+  var gap = 30, dot = 0.1;
+  c.setAttribute("stroke","#fff"); c.setAttribute("stroke-width","5.5"); c.setAttribute("stroke-linecap","round");
+  c.setAttribute("stroke-dasharray", dot + " " + gap);
+  c.style.setProperty("--vper", "-" + (gap + dot) + "px");
+  p.parentNode.insertBefore(c, p.nextSibling);
+ });
+}catch(e){}})();</script>
+<script>/*miniature-schemi-js*/(function(){try{
+ var svg = document.getElementById("svg"), stage = document.querySelector(".stage");
+ var snum = document.getElementById("snum"), nav = document.getElementById("scenes");
+ if (!svg || !stage || !snum) return;
+ var scenes = Array.prototype.slice.call(svg.querySelectorAll(".scene")), N = scenes.length;
+ var ctrl = document.querySelector(".ctrl"); if (!ctrl) return;
+ function mk(cls){ var b = document.createElement("button"); b.type = "button"; b.className = "thumb " + cls; return b; }
+ var tp = mk("tp"), tn = mk("tn");
+ ctrl.insertBefore(tp, ctrl.firstChild); ctrl.appendChild(tn);
+ function posAt(spec, n){
+  var best = null;
+  spec.split(";").forEach(function(p){ var kv = p.split(":"); if (+kv[0] <= n) best = kv[1]; });
+  if (!best) best = spec.split(";")[0].split(":")[1];
+  var xy = best.split(","); return "translate(" + xy[0] + "px," + xy[1] + "px)" + (xy[2] ? " scale(" + xy[2] + ")" : "");
+ }
+ function inr(spec, n){
+  if (!spec) return false;
+  return spec.split(",").some(function(p){
+   p = p.trim(); if (!p) return false;
+   if (p.indexOf("-") >= 0){ var a = p.split("-"); return n >= +a[0] && n <= (a[1] === "" ? 999 : +a[1]); }
+   return n === +p;
+  });
+ }
+ var cache = {};
+ function snap(i){
+  if (cache[i]) return cache[i];
+  var c = svg.cloneNode(true); c.removeAttribute("id"); c.removeAttribute("role"); c.removeAttribute("aria-labelledby");
+  c.setAttribute("aria-hidden", "true");
+  var cs = c.querySelectorAll(".scene");
+  Array.prototype.forEach.call(cs, function(s, k){ if (k !== i) s.parentNode.removeChild(s); });
+  var s = cs[i]; s.classList.add("cur"); s.classList.add("notr");
+  var els = s.querySelectorAll(".st"), n = 1;
+  Array.prototype.forEach.call(els, function(e){ n = Math.max(n, +e.getAttribute("data-f") || 1); });
+  Array.prototype.forEach.call(els, function(el){
+   var f = +el.getAttribute("data-f"), t = +el.getAttribute("data-t"), on = n >= f && n <= t;
+   el.classList.toggle("on", on); el.classList.toggle("off", !on);
+   el.classList.remove("hl"); el.classList.toggle("dim", on && inr(el.getAttribute("data-dim"), n));
+   var p = el.getAttribute("data-pos"); if (p) el.style.transform = posAt(p, n);
+   var tr = el.getAttribute("data-trip");
+   if (tr){ var b = tr.split(">")[1].split(","); el.style.transform = "translate(" + b[0] + "px," + b[1] + "px)";
+    if (el.classList.contains("vanish")) el.style.opacity = "0"; }
+   if (el.hasAttribute("data-count")){
+    var tx = el.querySelector("text.cnt"), v = +el.getAttribute("data-count").split(">")[1];
+    if (tx) tx.textContent = Math.round(on ? v : +el.getAttribute("data-count").split(">")[0]).toLocaleString("it-IT") + (el.getAttribute("data-suf") || "");
+   }
+  });
+  Array.prototype.forEach.call(s.querySelectorAll("[data-on]"), function(el){
+   el.classList.toggle("is-on", inr(el.getAttribute("data-on"), n));
+  });
+  Array.prototype.forEach.call(c.querySelectorAll("[id]"), function(e){ if (e.tagName !== "marker" && e.tagName !== "clipPath" && !/^(linearGradient|radialGradient|filter|mask|pattern)$/.test(e.tagName)) e.removeAttribute("id"); });
+  return (cache[i] = c);
+ }
+ function title(i){
+  var d = nav && nav.querySelectorAll(".sdot")[i];
+  return d ? (d.title || "") : "";
+ }
+ function fill(b, i, pre){
+  b.innerHTML = "";
+  if (i < 0 || i >= N){ b.hidden = true; b.tabIndex = -1; return; }
+  b.hidden = false; b.tabIndex = 0;
+  var tv = document.createElement("span"); tv.className = "tv"; tv.appendChild(snap(i).cloneNode(true));
+  b.appendChild(tv); b.title = pre + (i + 1) + " · " + title(i);
+  b.setAttribute("aria-label", "Vai alla scena " + (i + 1) + ": " + title(i));
+  b.onclick = function(){ location.hash = "#" + (i + 1) + ".1"; };
+ }
+ var last = 0;
+ function upd(){
+  var c = parseInt(snum.textContent, 10); if (!c || c === last) return; last = c;
+  fill(tp, c - 2, "‹ "); fill(tn, c, "› ");
+ }
+ new MutationObserver(upd).observe(snum, {childList: true, characterData: true, subtree: true});
+ upd();
+}catch(e){}})();</script>
+</body></html>
